@@ -4,7 +4,7 @@ Windows 11 x64 向けの画面ミラーリングアプリ。[Phase 3 までの�
 
 ## 起動と停止
 
-Rust の x86_64-pc-windows-msvc ツールチェーン、Visual Studio の C++ デスクトップ開発環境、Windows SDK、D3D11 が使えるデスクトップを用意します。リポジトリのルートで実行します。
+ZIP を使う場合は展開後に `mirrway.exe` を開きます。ソースから起動する場合は Rust の x86_64-pc-windows-msvc ツールチェーン、Visual Studio の C++ デスクトップ開発環境、Windows SDK、D3D11 が使えるデスクトップを用意し、リポジトリのルートで実行します。
 
 ```powershell
 cargo run --locked
@@ -17,6 +17,16 @@ cargo run --locked
 
 映像が出ないときは操作画面の状態と承認期限を確認してください。起動できない場合は PowerShell のエラー、MSVC と Windows SDK の有無、D3D11 が使える対話セッションかを確認してください。
 
+## 端末から接続する
+
+[受信プログラムのビルド](#受信プログラムのビルド)と[検証環境の確認](docs/acceptance.md)を済ませてから、`target/release/mirrway.exe` を起動します。初期設定では受信はオフです。方式を選んで **E** で有効にしても、**Enter** を押すまでは待機や検索を始めません。
+
+- **AirPlay（1）**　受信機名を変える場合は N で編集し、Enter で保存します。許可済みの検証 LAN で「受信開始」を押し、端末の「画面ミラーリング」でその名前を選びます。パスワードを求められたら、PC の操作画面に大きく表示された4桁の PIN を30秒以内に入力します。
+- **USB（2）**　管理者が信頼設定、署名済みフィルター、HVCI 互換性と復旧手順を確認した検証 PC が必要です。「USB を検索」を押し、クリックまたは Tab と Shift+Tab で対象を選びます。信頼やロック状態を変更したら F5 で再検索します。「接続」が表示されたら対象を確認して Enter を押します。
+- **停止と再接続**　操作画面の Esc で停止します。「停止中」が消えるのを待って再度開始してください。USB 復旧を確認できなかった場合は、再接続の前に Apple Devices で端末の認識を確認します。
+
+受信先が見つからない場合や音が出ない場合は[トラブルシュートと OBS の設定](docs/acceptance.md)を参照してください。操作画面で D を押すと、端末名や PIN を含まない診断を `%LOCALAPPDATA%\mirrway\diagnostics.txt` に保存できます。
+
 ## 自動テスト
 
 ```powershell
@@ -26,24 +36,36 @@ cargo test --locked
 cargo run --locked -- --smoke
 ```
 
-最後のコマンドにはデスクトップが必要です。操作画面の処理を直接呼び、プレビューの描画処理が選んだ形式を確認して終了します。出力が順に None、1280×720、720×1280、1024×768、None となることを確認します。画素や物理キーボードの検査は含みません。
+`--smoke` にはデスクトップが必要です。日本語の変換と確定、表示言語の切り替え、接続の拒否・再要求・承認を検査します。合成映像を 1280×720、720×1280、1024×768 に切り替え、停止後に映像が消えることも確認します。模擬 PIN の表示中はプレビューの全画面と最前面が解除され、拒否後には元に戻ることを確認します。ショートカットは GPUI にキー入力を送って検査し、変換中と確定時の文字は入力ハンドラーに渡します。物理キーボードや実際の IME の候補選択は検査に含みません。
 
 ## 受信プログラムのビルド
 
-下記の両方の手順で固定版の上流ソースと MSYS2 UCRT64（CMake、Ninja、GStreamer とプラグイン）を準備します。Visual Studio の MSVC x64 と Windows SDK も使います。AirPlay だけを試す場合は USB 関連の手順を省略できます。
+本体と受信プログラムは同じソースツリーからビルドしてください。以前の開発版から更新する場合も、使う方式の受信プログラムを再ビルドします。旧版で端末の種類を確認できない場合、USB 接続は選べません。
+
+[AirPlay の準備手順](docs/airplay-build.md)で UxPlay と MSYS2 UCRT64 を用意します。USB を使う場合は[USB の検証手順](#usb-パケット解析のみを試す)で Mirract の固定版も取得します。両方式のビルドには Visual Studio の MSVC x64 と Windows SDK を備えた開発環境を使います。USB のビルドには CMake 3.25 以上と Ninja も必要です。
 
 ```powershell
 powershell.exe -NoProfile -File native/airplay/build.ps1
 native/usb/build.cmd
+cargo test --locked -- --include-ignored
 cargo build --release --locked
 target/release/mirrway.exe --stress
 target/release/mirrway.exe --media-smoke
 powershell.exe -NoProfile -File tools/measure-idle.ps1
 ```
 
-`--stress` と `--media-smoke` は両方の受信プログラムを合成入力で動かします。後者と待機負荷測定にはデスクトップが必要です。実機用の起動には `target/release/mirrway.exe` を使います。受信開始前に[接続条件、停止方法、OBS と削除の手順](docs/acceptance.md)を確認してください。USB の事前条件には Apple Devices、署名済みの適合フィルターと libusb0.dll が含まれます。自動導入はありません。
+`--include-ignored` で受信機名の UTF-8 転送、認証前の音声エラー、USB の出力障害と復旧の通知、USB 選択直後のキャンセル、両方式での受信プロセスの異常終了と復旧を追加検査します。`--stress` と `--media-smoke` は両方の受信プログラムを合成入力で動かします。`--media-smoke` は720pの合成映像を表示し、縦横の切り替えや手動回転の前後で映像が更新されるかを確認します。各条件で約3秒間の受信・描画 FPS とスキップ数、接続開始からの最長受信間隔・描画更新間隔を出力します。この試験と待機負荷測定にはデスクトップが必要です。AirPlay だけを試すときは USB のビルドと両方の受信プログラムが必要な3つの試験を省略できます。方式ごとの[合成映像による連続試験](docs/acceptance.md#合成映像による連続試験)と、実機向けの[負荷測定](docs/acceptance.md#受信中の負荷測定)・[映像遅延と音ずれの測定](docs/acceptance.md#映像遅延と音ずれの測定)も用意しています。
 
-`powershell.exe -NoProfile -File tools/package.ps1` で `target/package` に未署名の開発用 ZIP と SHA-256 を作成します。ZIP 内の README のビルド手順はソースツリー向けです。ZIP に受信プログラムやドライバーは含まれません。
+## 開発用 ZIP を作成して確認する
+
+```powershell
+powershell.exe -NoProfile -File tools/package.ps1
+powershell.exe -NoProfile -File tools/test-package.ps1 -CheckRejections
+```
+
+`target/package` に未署名の開発用 ZIP と `.sha256` ができます。検査では ZIP のハッシュ、本体 EXE の一致と製品情報、同梱文書、Cargo の依存一覧と通知ファイルの本文をビルド元と照合します。`-CheckRejections` を付けると、メモリ上で通知の欠落や書き換え、依存一覧の変更、想定外の DLL を含む ZIP が拒否されることも検査します。版を変更する場合は `crates/app/Cargo.toml` と3つの実行ファイルで共用する `native/mirrway.rc` を更新してください。
+
+ハッシュの照合には対象 ZIP と一緒に生成した `.sha256` を使います。PowerShell の実行環境によって圧縮結果が変わる場合があります。ZIP 内の README のビルド手順はソースツリー向けです。受信プログラムやドライバーは含まれません。
 
 ## AirPlay 受信候補をオフラインで検証する
 

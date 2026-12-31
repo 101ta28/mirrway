@@ -23,7 +23,9 @@ git clone --revision=026f9ba0a59d41002958e32f594c50d4be12c687 --depth 1 https://
 
 `detected dubious ownership` が出た場合は、取得したユーザーとビルドするユーザーが異なります。Git の安全設定は変更せず、取得したユーザーで実行するか、自分が所有する別の作業先で取得からやり直してください。
 
-コールバック試験だけならここまでで十分です。受信機のビルドには [MSYS2 公式配布元](https://repo.msys2.org/distrib/x86_64/) のアーカイブを使います。検証時に取得したファイルの SHA-256 と照合し、作業フォルダ内に展開します。次の設定は専用の PowerShell セッションで行い、作業後はそのセッションを終了してください。
+コールバック試験とソースの準備だけならここまでで十分です。`powershell.exe -NoProfile -File native/airplay/build.ps1 -PrepareOnly` で、固定コミットから `target/receiver-src` にソースを展開し、アプリ用の変更を適用できます。CI はここまでを検査します。受信プログラムのコンパイルと合成映像の試験には以下の環境が必要です。
+
+受信機のビルドには [MSYS2 公式配布元](https://repo.msys2.org/distrib/x86_64/) のアーカイブを使います。検証時に取得したファイルの SHA-256 と照合し、作業フォルダ内に展開します。次の設定は専用の PowerShell セッションで行い、作業後はそのセッションを終了してください。
 
 ```powershell
 $archive = 'target/msys2-base-20261216.tar.xz'
