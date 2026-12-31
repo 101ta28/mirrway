@@ -1,37 +1,43 @@
-# Build an unsigned, local Windows development package, with no third-party receiver binaries.
+# Build an unsigned, local Windows development package without receiver binaries.
 $ErrorActionPreference = 'Stop'
-Set-Location (Resolve-Path "$PSScriptRoot/..")
-cargo build --release --locked
+$root = (Resolve-Path "$PSScriptRoot/..").Path
+cargo build --manifest-path "$root/Cargo.toml" --release --locked
 if ($LASTEXITCODE) {throw 'Rust build failed'}
-$metadata = cargo metadata --format-version 1 --filter-platform x86_64-pc-windows-msvc --locked --offline | ConvertFrom-Json
-if ($LASTEXITCODE) {throw 'Cannot inventory locked dependencies'}
-$root = Join-Path $PWD 'target/package'
-$name = "mirrway-$($metadata.packages | Where-Object name -eq mirrway | ForEach-Object version)-windows-x64-dev"
-$stage = Join-Path $root ([guid]::NewGuid().ToString('N'))
-[IO.Directory]::CreateDirectory($stage) | Out-Null
-Copy-Item -LiteralPath target/release/mirrway.exe, THIRD_PARTY_NOTICES.md, Cargo.lock, README.md -Destination $stage
-Copy-Item -LiteralPath docs -Destination $stage -Recurse
-Copy-Item -LiteralPath tools/airplay/ucrt64-packages.txt -Destination $stage
-$inventory = foreach ($dep in ($metadata.packages | Sort-Object name, version)) {
-    if (!$dep.source) {continue}
-    $source = Split-Path -Parent $dep.manifest_path
-    $files = @(Get-ChildItem -LiteralPath $source -File | Where-Object Name -Match '^(license|copying|notice|copyright)')
-    if ($files.Count) {
-        $path = Join-Path $stage ("licenses/" + $dep.name + "-" + $dep.version)
-        [IO.Directory]::CreateDirectory($path) | Out-Null
-        foreach ($file in $files) {Copy-Item -LiteralPath $file.FullName -Destination $path}
-    }
-    [PSCustomObject]@{name=$dep.name;version=$dep.version;license=$dep.license;repository=$dep.repository;files=$files.Count}
-}
-$inventory | Export-Csv -Encoding utf8 -NoTypeInformation -LiteralPath (Join-Path $stage 'dependencies.csv')
-Write-Output ("Packages: {0}, no root notice file: {1}" -f $inventory.Count, @($inventory | Where-Object files -eq 0).Count)
-$zip=Join-Path $root "$name.zip"
-Add-Type -AssemblyName System.IO.Compression.FileSystem
-[IO.Compression.ZipFile]::CreateFromDirectory($stage,"$stage.zip")
-[IO.File]::Copy("$stage.zip",$zip,$true)
-$hash=[System.Security.Cryptography.SHA256]::Create()
+$inputs = & "$PSScriptRoot/package-inputs.ps1"
+Write-Output "Packages with notices: $($inputs.count)"
+$folder = [IO.Directory]::CreateDirectory("$root/target/package")
+$name = "mirrway-$($inputs.version)-windows-x64-dev.zip"
+$zip = Join-Path $folder.FullName $name
+Add-Type -AssemblyName System.IO.Compression
+# Keep the small development archive in memory. Only the ZIP and its digest
+# are written, after every input has been read successfully.
+$buffer = [IO.MemoryStream]::new()
 try {
-    $digest=[BitConverter]::ToString($hash.ComputeHash([IO.File]::ReadAllBytes($zip))).Replace('-','').ToLowerInvariant()
-    [IO.File]::WriteAllText("$zip.sha256","$digest  $name.zip"+[char]10)
+    $archive = [IO.Compression.ZipArchive]::new($buffer,'Create',$true)
+    try {
+        $built = [DateTimeOffset](Get-Item -LiteralPath $inputs.paths['mirrway.exe']).LastWriteTimeUtc
+        $entries = [string[]](@($inputs.paths.Keys) + 'dependencies.csv')
+        [Array]::Sort($entries,[StringComparer]::Ordinal)
+        foreach ($path in $entries) {
+            $entry = $archive.CreateEntry($path)
+            $entry.LastWriteTime = $built
+            $out = $entry.Open()
+            try {
+                if ($path -eq 'dependencies.csv') {
+                    $out.Write($inputs.csv,0,$inputs.csv.Length)
+                } else {
+                    $source = [IO.File]::OpenRead($inputs.paths[$path])
+                    try { $source.CopyTo($out) } finally { $source.Dispose() }
+                }
+            } finally { $out.Dispose() }
+        }
+    } finally { $archive.Dispose() }
+    $bytes = $buffer.ToArray()
+} finally { $buffer.Dispose() }
+$hash = [Security.Cryptography.SHA256]::Create()
+try {
+    $digest = [BitConverter]::ToString($hash.ComputeHash($bytes)).Replace('-','').ToLowerInvariant()
+    [IO.File]::WriteAllBytes($zip,$bytes)
+    [IO.File]::WriteAllText("$zip.sha256","$digest  $name"+[char]10)
     Write-Output "$digest  $zip"
 } finally { $hash.Dispose() }
