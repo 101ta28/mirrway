@@ -1,3 +1,4 @@
+param([switch]$PrepareOnly)
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path "$PSScriptRoot/../..").Path
 Set-Location $root
@@ -14,8 +15,9 @@ function Edit-ReceiverSource($file,$changes) {
     $path=Join-Path $src $file
     $s=[IO.File]::ReadAllText($path).Replace([string][char]13,'')
     foreach($pair in $changes.GetEnumerator()){
-        if(!$s.Contains($pair.Key)){throw "Missing anchor $($pair.Key)"}
-        $s=$s.Replace($pair.Key,$pair.Value)
+        $key=$pair.Key.Replace([string][char]13,'')
+        if(!$s.Contains($key)){throw "Missing anchor $key"}
+        $s=$s.Replace($key,$pair.Value.Replace([string][char]13,''))
     }
     [IO.File]::WriteAllText($path,$s)
 }
@@ -32,6 +34,7 @@ Edit-ReceiverSource 'uxplay.cpp' @{
 extern "C" void mw_prompt(const char*);
 extern "C" void mw_end();
 extern "C" int mw_allowed();
+extern "C" void mw_discovery_error();
 static void main_loop()  {'
     '    g_main_loop_run(loop);'='    mw_ready([]{CtrlHandler(CTRL_C_EVENT);});
     g_main_loop_run(loop);'
@@ -49,6 +52,7 @@ static void main_loop()  {'
     if (!mw_allowed()) return;'
     '    audio_renderer_set_volume(gst_volume);'='    /* local gain applied by audio renderer */'
     '    if (register_dnssd()) {'='    if (register_dnssd()) {
+        mw_discovery_error();
         exit(5);'
 }
 Edit-ReceiverSource 'lib/raop_handlers.h' @{
@@ -58,15 +62,43 @@ Edit-ReceiverSource 'lib/raop_handlers.h' @{
                     mw_authenticated();'
 }
 Edit-ReceiverSource 'renderers/video_renderer.c' @{
+    '    case GST_MESSAGE_ERROR: {'='    case GST_MESSAGE_ERROR: {
+        extern void mw_video_error(void);
+        mw_video_error();'
     '            g_assert (renderer_type[i]->pipeline);'='            g_assert (renderer_type[i]->pipeline);
             extern void mw_sink(GstElement*);
             mw_sink(renderer_type[i]->pipeline);'
 }
 Edit-ReceiverSource 'renderers/audio_renderer.c' @{
-    '    if (!render_audio) return;'='    if (!render_audio) return;
+    '    if (!render_audio) return;'='    if (!render_audio || !data || !data_len || *data_len <= 0) return;
+    extern int mw_audio_failed(void);
+    if (mw_audio_failed()) return;
     extern int mw_volume(void);
     double gain=mw_volume()/100.0;
     if (volume_level != gain) audio_renderer_set_volume(gain);'
+    '        gst_app_src_push_buffer(GST_APP_SRC(renderer->appsrc), buffer);'='        extern void mw_audio(int);
+        GstFlowReturn result=gst_app_src_push_buffer(GST_APP_SRC(renderer->appsrc), buffer);
+        if (result == GST_FLOW_OK) mw_audio(1);
+        else if (result != GST_FLOW_FLUSHING && result != GST_FLOW_EOS) mw_audio(0);'
+    '        logger_log(logger, LOGGER_ERR, "*** ERROR invalid  audio frame'='        gst_buffer_unref(buffer);
+        logger_log(logger, LOGGER_ERR, "*** ERROR invalid  audio frame'
+    '        if (renderer->appsrc) {
+            gst_app_src_end_of_stream (GST_APP_SRC(renderer->appsrc));
+        }
+        gst_bus_set_flushing(bus, TRUE);
+        gst_element_set_state (renderer->pipeline, GST_STATE_READY);
+        g_main_loop_quit( (GMainLoop *) loop);'='        /* The active renderer can be NULL or change while an error is queued. */
+        if (renderer && renderer->bus != bus) return TRUE;
+        gst_bus_set_flushing(bus, TRUE);
+        for (int i = 0; i < NFORMATS; ++i) {
+            if (renderer_type[i] && renderer_type[i]->bus == bus) {
+                gst_element_set_state(renderer_type[i]->pipeline, GST_STATE_READY);
+                break;
+            }
+        }
+        /* Keep the video session alive if only the audio sink failed. */
+        extern void mw_audio(int);
+        mw_audio(0);'
 }
 Copy-Item native/airplay/bonjour.h -Destination (Join-Path $src lib/mdnsd)
 Edit-ReceiverSource 'lib/mdnsd/dnssd_mdnsd.c' @{
@@ -92,6 +124,24 @@ typedef struct dnssd_private_s {
 # Winsock expects DWORD options. A one-byte TTL can leave multicast at
 # the provider default. Repeat the first announcement if a client missed it.
 Edit-ReceiverSource 'lib/mdnsd/mdnsd.c' @{
+    'pCurr->IfType != IF_TYPE_SOFTWARE_LOOPBACK &&'='(pCurr->IfType == IF_TYPE_ETHERNET_CSMACD || pCurr->IfType == IF_TYPE_IEEE80211) &&
+                !(pCurr->Flags & IP_ADAPTER_NO_MULTICAST) &&'
+    '    if (iface_addr) {
+        struct in_addr iface;'='    if (!iface_addr) { CLOSESOCKET(fd); return -1; }
+    {
+        struct in_addr iface;'
+    '        setsockopt(fd, IPPROTO_IP, IP_MULTICAST_IF, (const char *) &iface, sizeof(iface));'='        if (setsockopt(fd, IPPROTO_IP, IP_MULTICAST_IF, (const char *) &iface, sizeof(iface)) == SOCKET_ERROR) {
+            int error = SOCKET_GET_ERROR();
+            CLOSESOCKET(fd);
+            return -error;
+        }'
+    '        if (iface_addr) {
+            mreq.imr_interface.s_addr = htonl(INADDR_ANY);
+            if (setsockopt(fd, IPPROTO_IP, IP_ADD_MEMBERSHIP,
+                           (const char *) &mreq, sizeof(mreq)) == 0) {
+                return fd;
+            }
+        }'='        /* Do not switch to a different network if joining this one failed. */'
     'static uint32_t mdns_get_default_ipv4(void)'='static uint32_t mdns_get_default_ipv4(uint32_t *index)'
     'mdnsd->ipv4_addr = mdns_get_default_ipv4();'='mdnsd->ipv4_addr = mdns_get_default_ipv4(NULL);'
     'addr = sockaddr_ipv4->sin_addr.s_addr;'='if (index) *index = pCurr->IfIndex;
@@ -121,6 +171,10 @@ static int mdns_get_default_ipv6('
     '    mdns_announce_locked(mdnsd, ttl);'='    mdns_announce_locked(mdnsd, ttl);
     mdnsd->repeat_ttl = ttl;
     mdnsd->repeat_at = ttl ? GetTickCount64() + 1000 : 0;'
+}
+if ($PrepareOnly) {
+    Write-Output "Prepared UxPlay $revision with mirrway adapters in target/receiver-src"
+    return
 }
 $env:MSYSTEM='UCRT64'
 $env:CHERE_INVOKING='1'
