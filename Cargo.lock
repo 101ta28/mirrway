@@ -2649,6 +2649,9 @@ dependencies = [
 name = "mirrway"
 version = "0.1.0"
 dependencies = [
+ "async-channel",
+ "embed-resource",
+ "futures",
  "gpui",
  "gpui_platform",
  "image",
