@@ -1,0 +1,2 @@
+tools/airplay/*.sh text eol=lf
+tools/airplay/ucrt64-packages.txt text eol=lf
