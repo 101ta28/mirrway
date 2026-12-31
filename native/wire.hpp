@@ -29,17 +29,13 @@ inline int command() {
     uint8_t c;
     return _read(0,&c,1)==1 ? c : 255;
 }
-// Exercise the actual anonymous pipe, framing, volume channel and shutdown without devices.
-inline int fixture(bool usb) {
-    if (usb) { send(4,0,3); send(5); if(command()!=128) return 3; }
-    else { send(1); send(2,1234); }
-    send(8);
-    std::vector<uint32_t> pixels(320*180,0xff30c090);
-    for (int i=0;i<12;i++) {
-        send(3,i<6 ? 320 : 180,i<6 ? 180 : 320,pixels.data());
-        Sleep(40);
-    }
-    while (command()!=255) {}
-    return 0;
+// Discard queued volume updates when only cancellation matters.
+inline bool stopped() {
+    DWORD available=0;
+    if (!PeekNamedPipe(GetStdHandle(STD_INPUT_HANDLE),nullptr,0,nullptr,&available,nullptr)) return true;
+    for (DWORD i=0; i<available; ++i) if (command()>100) return true;
+    return false;
 }
+inline constexpr int soak_width = 1280;
+inline constexpr int soak_height = 720;
 }

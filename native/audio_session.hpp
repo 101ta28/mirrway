@@ -37,9 +37,15 @@ public:
         return true;
     }
 
+    // A restarted renderer may have opened a different default endpoint.
+    bool refresh() {
+        control.Reset();
+        return apply();
+    }
+
     // Local smoke test: read the name back without starting a receiver or playing audio.
     bool check() {
-        if (!apply()) return false;
+        if (!apply() || !refresh()) return false;
         LPWSTR name = nullptr;
         const bool ok = SUCCEEDED(control->GetDisplayName(&name)) && name && !wcscmp(name, L"mirrway");
         CoTaskMemFree(name);
