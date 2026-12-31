@@ -1,0 +1,21 @@
+color=c=0x0c151f:s=1280x720:r=60:d=32,
+drawbox=x=84:y=123:w=1112:h=2:c=0x273947:t=fill,
+drawtext=fontfile='FONT':text='mirrway':x=84:y=51:fontsize=40:fontcolor=0x91edcb,
+drawtext=fontfile='FONT':text='A/V SYNC':x=291:y=61:fontsize=25:fontcolor=0xa3b9cb,
+drawtext=fontfile='FONT':text='1280x720    60 FPS':x=w-tw-84:y=61:fontsize=25:fontcolor=0xa3b9cb,
+drawbox=x=506:y=192:w=268:h=268:c=0x577383:t=3,
+drawbox=x=518:y=204:w=244:h=244:c=0xf5fff9:t=fill:enable='between(n,60,1805)*lt(mod(n,60),6)',
+drawtext=fontfile='FONT':text='PULSE':x=115:y=241:fontsize=25:fontcolor=0xa3b9cb,
+drawtext=fontfile='FONT':text='%{eif\:min(30\,trunc(n/60))\:d\:2}':x=108:y=299:fontsize=105:fontcolor=0x91edcb,
+drawtext=fontfile='FONT':text='/ 30':x=259:y=344:fontsize=40:fontcolor=0xa3b9cb,
+drawtext=fontfile='FONT':text='FRAME':x=919:y=241:fontsize=25:fontcolor=0xa3b9cb,
+drawtext=fontfile='FONT':text='%{eif\:n\:d\:4}':x=912:y=299:fontsize=105:fontcolor=0xf1f6fc,
+drawbox=x=100:y=566:w=1080:h=3:c=0x49677e:t=fill,
+drawtext=fontfile='FONT':text='0 ms':x=93:y=626:fontsize=26:fontcolor=0xa3b9cb,
+drawtext=fontfile='FONT':text='500':x=(w-tw)/2:y=626:fontsize=26:fontcolor=0xa3b9cb,
+drawtext=fontfile='FONT':text='1000 ms':x=w-tw-94:y=626:fontsize=26:fontcolor=0xa3b9cb[base];
+color=c=0x0c151f:s=1082x20:r=60:d=32,drawgrid=w=108:h=0:t=2:c=0x557187[ticks];
+[base][ticks]overlay=100:570[dial];
+color=c=0x91edcb:s=12x74:r=60:d=32[marker];
+[dial][marker]overlay=x='94+18*mod(n-1,60)':y=528,format=yuv420p[v];
+aevalsrc='0.06*sin(2*PI*880*t)*between(n,48000,1444799)*lt(mod(n,48000),4800)':s=48000:d=32[a]
